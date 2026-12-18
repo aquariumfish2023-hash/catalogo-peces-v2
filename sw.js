@@ -1,4 +1,4 @@
-const CACHE = "catalogo-peces-v2-17-syntax-fix";
+const CACHE = "catalogo-peces-v2-18-gbif-autofill";
 const APP_SHELL = [
   "./",
   "./index.html",

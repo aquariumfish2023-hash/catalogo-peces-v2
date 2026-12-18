@@ -197,15 +197,109 @@ function aplicarFichaBase(ficha){
   const box=$("autoFillStatus");
   if(box){box.className="auto-fill-status success";box.innerHTML=`✓ Datos encontrados para <strong>${escapeHtml(ficha.nombreComun)}</strong>. Revisa la ficha y guarda cuando esté lista.`;}
 }
-function intentarCompletarFicha(){
-  const nombre=$("nombreComun")?.value.trim()||"";
-  const ficha=buscarFichaBase(nombre);
-  if(!ficha){
-    const box=$("autoFillStatus");
-    if(box){box.className="auto-fill-status warning";box.textContent="No encontramos ese pez en el catálogo interno. Puedes completar la ficha manualmente y quedará guardada normalmente.";}
-    return;
+let candidatosGBIF=[];
+
+function esGrupoDePecesGBIF(item){
+  const clase=normalizarTexto(item.class||item.className||"");
+  const filo=normalizarTexto(item.phylum||"");
+  return filo==="chordata" && ["actinopteri","actinopterygii","chondrichthyes","sarcopterygii","petromyzonti","myxini","cephalaspidomorphi"].includes(clase);
+}
+
+async function consultarGBIF(nombre){
+  const base="https://api.gbif.org/v1/species/search";
+  const consultas=["VERNACULAR","SCIENTIFIC"].map(async campo=>{
+    const url=base+"?q="+encodeURIComponent(nombre)+"&qField="+campo+"&rank=SPECIES&status=ACCEPTED&limit=12";
+    const respuesta=await fetch(url,{headers:{Accept:"application/json"}});
+    if(!respuesta.ok)throw new Error("GBIF_HTTP_"+respuesta.status);
+    return (await respuesta.json()).results||[];
+  });
+  const grupos=await Promise.allSettled(consultas);
+  const todos=grupos.filter(x=>x.status==="fulfilled").flatMap(x=>x.value);
+  const unicos=new Map();
+  todos.filter(x=>x.key && x.canonicalName && esGrupoDePecesGBIF(x)).forEach(x=>{
+    const anterior=unicos.get(x.key);
+    if(!anterior || (x.vernacularNames||[]).length>(anterior.vernacularNames||[]).length)unicos.set(x.key,x);
+  });
+  return [...unicos.values()].slice(0,8);
+}
+
+async function aplicarResultadoGBIF(item){
+  const box=$("autoFillStatus");
+  if(box){box.className="auto-fill-status hint";box.textContent="Consultando la clasificación científica…";}
+  try{
+    const r=await fetch("https://api.gbif.org/v1/species/"+encodeURIComponent(item.key),{headers:{Accept:"application/json"}});
+    if(!r.ok)throw new Error("No se pudo consultar el detalle taxonómico.");
+    const detalle=await r.json();
+    const cientifico=detalle.canonicalName||item.canonicalName||item.scientificName||"";
+    if($("nombreCientifico") && !$("nombreCientifico").value.trim())$("nombreCientifico").value=cientifico;
+    let familia=detalle.family||item.family||"";
+    let datosFishBase=null;
+    const genus=detalle.genus||item.genus||cientifico.split(/\s+/)[0];
+    const epiteto=detalle.species||item.species||cientifico.split(/\s+/)[1];
+    if(genus && epiteto){
+      try{
+        const params="genus="+encodeURIComponent(genus)+"&species="+encodeURIComponent(epiteto)+"&limit=1";
+        const respuestas=await Promise.all([
+          fetch("https://fishbase.ropensci.org/species?"+params,{headers:{Accept:"application/json"}}),
+          fetch("https://fishbase.ropensci.org/taxa?"+params,{headers:{Accept:"application/json"}})
+        ]);
+        if(respuestas.every(x=>x.ok)){
+          const [sp,tx]=await Promise.all(respuestas.map(x=>x.json()));
+          datosFishBase={...(sp.data||[])[0],...(tx.data||[])[0]};
+        }
+      }catch(error){console.info("FishBase no disponible para esta consulta:",error);}
+    }
+    familia=familia||datosFishBase?.Family||"";
+    if($("familia") && !$("familia").value.trim() && familia)$("familia").value=familia;
+    let datosExtra=[];
+    const aguaDulce=datosFishBase && (datosFishBase.Fresh===1 || datosFishBase.Fresh===true || datosFishBase.Fresh==="1");
+    if(aguaDulce){
+      const longitud=Number(datosFishBase.Length);
+      const longevidad=Number(datosFishBase.LongevityCaptive);
+      if(longitud>0 && $("tamanoCm") && !$("tamanoCm").value){$("tamanoCm").value=longitud;datosExtra.push("tamaño máximo");}
+      if(longevidad>0 && $("longevidadAnios") && !$("longevidadAnios").value){$("longevidadAnios").value=longevidad;datosExtra.push("longevidad en cautiverio");}
+    }
+    validarForm();
+    if(box){
+      box.className="auto-fill-status success";
+      const detalleExtra=datosExtra.length?" También se recuperó "+datosExtra.join(" y ")+" de FishBase.":"";
+      const estadoAgua=datosFishBase?(aguaDulce?"FishBase registra presencia en agua dulce.":"FishBase no confirma esta especie como pez de agua dulce; verifica antes de guardarla."):"No se pudo confirmar el hábitat en FishBase.";
+      box.innerHTML=`✓ Coincidencia encontrada en <strong>GBIF</strong>.<br><strong>${escapeHtml(cientifico)}</strong><br>Familia: ${escapeHtml(familia||"No disponible")}. ${escapeHtml(estadoAgua)}${escapeHtml(detalleExtra)}<br><small>Solo se completaron datos respaldados por las fuentes. Temperatura, pH, alimentación y compatibilidad quedan para revisión.</small>`;
+    }
+  }catch(error){
+    console.warn("Consulta GBIF:",error);
+    if(box){box.className="auto-fill-status warning";box.textContent="Encontramos la especie, pero no pudimos recuperar su clasificación completa. Revisa tu conexión e inténtalo de nuevo.";}
   }
-  aplicarFichaBase(ficha);
+}
+
+async function intentarCompletarFicha(){
+  const nombre=$("nombreComun")?.value.trim()||"";
+  const box=$("autoFillStatus");
+  if(!nombre){if(box){box.className="auto-fill-status warning";box.textContent="Escribe primero el nombre común o científico del pez.";}return;}
+  if($("categoria")?.value!=="peces"){if(box){box.className="auto-fill-status warning";box.textContent="La búsqueda automática está disponible para la categoría Peces.";}return;}
+  const ficha=buscarFichaBase(nombre);
+  if(ficha){aplicarFichaBase(ficha);return;}
+  const btn=$("autoFillBtn");
+  if(btn){btn.disabled=true;btn.textContent="Buscando en GBIF…";}
+  if(box){box.className="auto-fill-status hint";box.textContent="Buscando coincidencias taxonómicas en la base mundial GBIF…";}
+  try{
+    candidatosGBIF=await consultarGBIF(nombre);
+    if(!candidatosGBIF.length){
+      if(box){box.className="auto-fill-status warning";box.textContent="No encontramos una coincidencia clara de pez en GBIF. Prueba con el nombre científico o revisa la escritura. No se modificó la ficha.";}
+      return;
+    }
+    if(candidatosGBIF.length===1){await aplicarResultadoGBIF(candidatosGBIF[0]);return;}
+    if(box){
+      box.className="auto-fill-status hint";
+      box.innerHTML="Encontramos varias especies posibles. Selecciona la correcta:<div class=\"gbif-candidates\">"+candidatosGBIF.map((x,i)=>`<button type=\"button\" class=\"gbif-candidate\" data-gbif-index=\"${i}\"><strong>${escapeHtml(x.canonicalName||x.scientificName)}</strong><small>${escapeHtml(x.family||"Familia no disponible")} · ${escapeHtml(x.genus||"")}</small></button>`).join("")+"</div>";
+      box.querySelectorAll("[data-gbif-index]").forEach(b=>b.addEventListener("click",()=>aplicarResultadoGBIF(candidatosGBIF[Number(b.dataset.gbifIndex)])));
+    }
+  }catch(error){
+    console.warn("Búsqueda GBIF:",error);
+    if(box){box.className="auto-fill-status warning";box.textContent="No fue posible consultar GBIF en este momento. Comprueba tu conexión e inténtalo nuevamente.";}
+  }finally{
+    if(btn){btn.disabled=false;btn.textContent="✨ Completar datos";}
+  }
 }
 
 const ZONAS = {

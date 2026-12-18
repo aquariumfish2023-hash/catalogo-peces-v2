@@ -14,3 +14,40 @@ Para publicar:
 - Espera a que termine el despliegue de GitHub Pages.
 - Abre la página y haz una recarga fuerte (Ctrl+F5).
 - Si la PWA ya estaba instalada, ciérrala y vuelve a abrirla después de la actualización.
+
+MEJORA NUEVA — AUTOCOMPLETADO EXTERNO DE PECES DE AGUA DULCE
+
+Cambios de esta entrega:
+1. El botón «Completar datos» conserva primero la búsqueda en FICHAS_BASE. Las especies ya conocidas siguen usando la ficha interna existente.
+2. Si no hay coincidencia interna, consulta GBIF mediante su API pública para buscar nombres comunes o científicos y limita los resultados a taxones de peces.
+3. Si aparecen varias coincidencias, muestra una lista para que el usuario elija la especie correcta antes de modificar el formulario.
+4. Tras elegir una coincidencia, consulta la clasificación de GBIF y, cuando hay un nombre binomial disponible, intenta enriquecerla con FishBase.
+5. Solo completa campos disponibles y vacíos: nombre científico, familia y, si FishBase registra presencia en agua dulce y proporciona valores, tamaño máximo y longevidad en cautiverio.
+6. No cambia la fotografía, el nombre común escrito por el usuario, el precio ni los valores que el usuario ya haya introducido.
+7. No inventa pH, temperatura, litros mínimos, alimentación ni compatibilidad. Esos campos quedan para revisión o para una siguiente etapa con fuentes específicas.
+8. Se añadieron estilos para seleccionar entre varias coincidencias y se actualizó la versión del JavaScript y del Service Worker para renovar la caché.
+
+Archivos modificados:
+- app.js
+- style.css
+- index.html
+- admin.html
+- index-favoritos.html
+- sw.js
+- REVISION_Y_CAMBIOS.txt
+
+Fuentes externas consultadas por la aplicación:
+- GBIF API: https://techdocs.gbif.org/en/openapi/
+- FishBase API: https://ropensci.github.io/fishbaseapidocs/
+
+Notas de validación:
+- app.js y sw.js pasan la comprobación sintáctica de Node.js.
+- En este entorno no fue posible ejecutar consultas en vivo a las API externas por una restricción de conexión DNS. La primera prueba funcional debe hacerse desde el catálogo publicado, con conexión a Internet.
+- FishBase puede no tener registro para todas las especies. En ese caso se conserva la información taxonómica recuperada de GBIF y se informa que el hábitat no pudo confirmarse.
+
+PUBLICACIÓN:
+1. Descarga y descomprime este ZIP.
+2. Sube y reemplaza los archivos de la carpeta raíz del proyecto en GitHub, manteniendo las carpetas existentes.
+3. Espera a que GitHub Pages termine el despliegue.
+4. Abre la página administrativa y recarga con Ctrl+F5. Si usas la aplicación instalada, ciérrala y vuelve a abrirla.
+5. Prueba primero con una especie que no esté en el catálogo interno, usando nombre común o científico.
