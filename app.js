@@ -205,10 +205,40 @@ function esGrupoDePecesGBIF(item){
   return filo==="chordata" && ["actinopteri","actinopterygii","chondrichthyes","sarcopterygii","petromyzonti","myxini","cephalaspidomorphi"].includes(clase);
 }
 
+// Alias regionales documentados para Colombia. Se usan como pistas de búsqueda,
+// nunca como identificación automática: varios nombres populares corresponden a más de una especie.
+const ALIAS_REGIONALES_CO = {
+  "corroncho":["Panaque cochliodon","Hypostomus hondae","Cordylancistrus daguae","Chaetostoma fischeri","Chaetostoma marginatum","Pterygoplichthys undecimalis"],
+  "coroncoro":["Panaque cochliodon","Hypostomus hondae","Cordylancistrus daguae","Hemiancistrus wilsoni","Pterygoplichthys undecimalis"],
+  "cucha":["Panaque cochliodon","Hypostomus hondae","Cordylancistrus daguae","Chaetostoma fischeri","Chaetostoma marginatum"],
+  "cucho":["Hypostomus hondae","Pterygoplichthys undecimalis"],
+  "bocachico":["Prochilodus magdalenae","Steindachnerina argentea","Prochilodus mariae","Prochilodus nigricans"],
+  "cachama":["Colossoma macropomum","Piaractus brachypomus"],
+  "cachama blanca":["Piaractus brachypomus"],
+  "cachama negra":["Colossoma macropomum"],
+  "bagre rayado":["Pseudoplatystoma magdaleniatum","Pseudoplatystoma fasciatum","Pseudoplatystoma tigrinum"],
+  "guapucha":["Grundulus bogotensis"],
+  "capitan de la sabana":["Eremophilus mutisii"],
+  "capitan enano":["Trichomycterus bogotense"],
+  "moncholo":["Hoplias malabaricus"],
+  "nicuro":["Pimelodus grosskopfii"],
+  "picalon":["Pimelodus grosskopfii"],
+  "arenca":["Triportheus magdalenae"],
+  "agujeta":["Ctenolucius hujeta"],
+  "patalo":["Ichthyoelephas longirostris"]
+};
+
 async function consultarGBIF(nombre){
   const base="https://api.gbif.org/v1/species/search";
-  const consultas=["VERNACULAR","SCIENTIFIC"].map(async campo=>{
-    const url=base+"?q="+encodeURIComponent(nombre)+"&qField="+campo+"&rank=SPECIES&status=ACCEPTED&limit=12";
+  const normal=normalizarTexto(nombre);
+  const nombresCientificos=ALIAS_REGIONALES_CO[normal]||[];
+  const peticiones=[
+    {q:nombre,campo:"VERNACULAR"},
+    {q:nombre,campo:"ALL"},
+    ...nombresCientificos.map(q=>({q,campo:"SCIENTIFIC"}))
+  ];
+  const consultas=peticiones.map(async ({q,campo})=>{
+    const url=base+"?q="+encodeURIComponent(q)+"&qField="+campo+"&rank=SPECIES&status=ACCEPTED&limit=12";
     const respuesta=await fetch(url,{headers:{Accept:"application/json"}});
     if(!respuesta.ok)throw new Error("GBIF_HTTP_"+respuesta.status);
     return (await respuesta.json()).results||[];
@@ -220,7 +250,7 @@ async function consultarGBIF(nombre){
     const anterior=unicos.get(x.key);
     if(!anterior || (x.vernacularNames||[]).length>(anterior.vernacularNames||[]).length)unicos.set(x.key,x);
   });
-  return [...unicos.values()].slice(0,8);
+  return [...unicos.values()].slice(0,12);
 }
 
 async function aplicarResultadoGBIF(item){
@@ -291,7 +321,9 @@ async function intentarCompletarFicha(){
     if(candidatosGBIF.length===1){await aplicarResultadoGBIF(candidatosGBIF[0]);return;}
     if(box){
       box.className="auto-fill-status hint";
-      box.innerHTML="Encontramos varias especies posibles. Selecciona la correcta:<div class=\"gbif-candidates\">"+candidatosGBIF.map((x,i)=>`<button type=\"button\" class=\"gbif-candidate\" data-gbif-index=\"${i}\"><strong>${escapeHtml(x.canonicalName||x.scientificName)}</strong><small>${escapeHtml(x.family||"Familia no disponible")} · ${escapeHtml(x.genus||"")}</small></button>`).join("")+"</div>";
+      const aliasRegional=ALIAS_REGIONALES_CO[normalizarTexto(nombre)];
+      const avisoAlias=aliasRegional?"Reconocimos un nombre regional de Colombia; como puede referirse a distintas especies, revisa las opciones.":"Encontramos varias especies posibles. Selecciona la correcta:";
+      box.innerHTML=escapeHtml(avisoAlias)+"<div class=\"gbif-candidates\">"+candidatosGBIF.map((x,i)=>{const nombres=(x.vernacularNames||[]).slice(0,3).map(v=>v.vernacular).filter(Boolean).join(", ");return `<button type=\"button\" class=\"gbif-candidate\" data-gbif-index=\"${i}\"><strong>${escapeHtml(x.canonicalName||x.scientificName)}</strong><small>${escapeHtml(x.family||"Familia no disponible")} · ${escapeHtml(nombres||x.genus||"")}</small></button>`;}).join("")+"</div>";
       box.querySelectorAll("[data-gbif-index]").forEach(b=>b.addEventListener("click",()=>aplicarResultadoGBIF(candidatosGBIF[Number(b.dataset.gbifIndex)])));
     }
   }catch(error){

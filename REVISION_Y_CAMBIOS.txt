@@ -51,3 +51,15 @@ PUBLICACIÓN:
 3. Espera a que GitHub Pages termine el despliegue.
 4. Abre la página administrativa y recarga con Ctrl+F5. Si usas la aplicación instalada, ciérrala y vuelve a abrirla.
 5. Prueba primero con una especie que no esté en el catálogo interno, usando nombre común o científico.
+
+
+MEJORA 2 — RECONOCIMIENTO DE NOMBRES REGIONALES DE COLOMBIA
+
+1. Se amplió la búsqueda externa con consultas GBIF por nombre vernáculo y búsqueda general, además de consultas científicas alternativas cuando el nombre coincide con alias regionales documentados.
+2. Se agregó un diccionario inicial de nombres usados en Colombia (por ejemplo: corroncho, coroncoro, cucha, bocachico, cachama, nicuro, guapucha y capitán de la sabana).
+3. Los nombres ambiguos no se convierten automáticamente en una especie: se muestran varias opciones para que el usuario confirme la identificación.
+4. Cuando GBIF entrega nombres vernáculos, se muestran como ayuda debajo del nombre científico.
+5. Se mantiene el nombre común escrito por el usuario y no se modifica la fotografía ni los demás campos ya diligenciados.
+6. Se aumentó el límite de resultados a 12 y se actualizó la versión del JavaScript y del caché del Service Worker.
+
+Fuentes de referencia para los alias regionales: Libro Rojo de Peces Dulceacuícolas de Colombia (MinAmbiente); Lista de especies de peces de agua dulce de Colombia (Asociación Colombiana de Ictiólogos/GBIF); estudios de peces de la Cordillera Oriental y cuenca del Magdalena. Los nombres comunes varían regionalmente y no siempre identifican una única especie.
