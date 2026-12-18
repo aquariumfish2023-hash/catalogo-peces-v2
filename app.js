@@ -197,6 +197,56 @@ function aplicarFichaBase(ficha){
   const box=$("autoFillStatus");
   if(box){box.className="auto-fill-status success";box.innerHTML=`✓ Datos encontrados para <strong>${escapeHtml(ficha.nombreComun)}</strong>. Revisa la ficha y guarda cuando esté lista.`;}
 }
+
+// Recupera una fotografía de una observación de la misma especie en GBIF.
+// Solo se usan imágenes con licencias abiertas compatibles y se conserva la atribución.
+async function buscarYAplicarFotoGBIF(taxonKey, nombreCientifico=""){
+  if(fotoTemp)return "La fotografía seleccionada manualmente se conservó.";
+  const box=$("autoFillStatus");
+  try{
+    if(box){box.className="auto-fill-status hint";box.textContent="Buscando una fotografía identificada para esta especie…";}
+    const url=`https://api.gbif.org/v1/occurrence/search?taxon_key=${encodeURIComponent(taxonKey)}&media_type=StillImage&limit=20`;
+    const resp=await fetch(url,{headers:{Accept:"application/json"}});
+    if(!resp.ok)throw new Error("GBIF_MEDIA_HTTP_"+resp.status);
+    const data=await resp.json();
+    const candidatos=(data.results||[]).flatMap(reg=>(reg.media||[]).map(m=>({...m,record:reg})))
+      .filter(m=>m.identifier && /^https?:\/\//i.test(m.identifier) && /CC0|CC_BY(_SA)?_4_0|CC_BY(_SA)?_3_0/i.test(m.license||""));
+    if(!candidatos.length)return "No encontramos fotografías con licencia abierta para esta especie.";
+    const elegido=candidatos[0];
+    const fotoResp=await fetch(elegido.identifier);
+    if(!fotoResp.ok)throw new Error("No se pudo descargar la fotografía.");
+    const blob=await fotoResp.blob();
+    if(!blob.type.startsWith("image/"))throw new Error("El recurso no es una imagen.");
+    const archivo=new File([blob],"foto-pez-gbif.jpg",{type:blob.type});
+    const dataUrl=await resizeImage(archivo);
+    fotoTemp=dataUrl;
+    const photoBox=$("photoUploadBox");
+    if(photoBox){
+      photoBox.innerHTML=`<img src="${escapeHtml(dataUrl)}" alt="Fotografía de referencia de ${escapeHtml(nombreCientifico||"la especie")}"><input type="file" accept="image/*" id="fotoInput" style="display:none">`;
+      $("fotoInput").addEventListener("change",handleFotoChange);
+      if(!$("removeFotoBtn")){const btn=document.createElement("button");btn.type="button";btn.className="remove-photo-btn";btn.id="removeFotoBtn";btn.textContent="Quitar foto";photoBox.parentElement.appendChild(btn);}
+    }
+    const autor=elegido.creator||elegido.record?.rightsHolder||elegido.record?.publisher||"Autor no indicado";
+    const licencia=elegido.license||"Licencia abierta no especificada";
+    const atribucion=`Fotografía de referencia: ${autor}. Licencia: ${licencia}. Fuente: ${elegido.identifier}`;
+    const notas=$("notas");
+    if(notas && !notas.value.includes(elegido.identifier))notas.value=[notas.value.trim(),atribucion].filter(Boolean).join("\n");
+    return `Fotografía agregada automáticamente. Autor: ${autor}. Licencia: ${licencia}.`;
+  }catch(error){
+    console.info("No se pudo recuperar una fotografía de GBIF:",error);
+    return "No fue posible descargar una fotografía automáticamente; puedes seleccionar una desde tu dispositivo.";
+  }
+}
+async function buscarFotoPorNombreGBIF(nombreCientifico){
+  if(fotoTemp || !nombreCientifico)return "";
+  try{
+    const r=await fetch("https://api.gbif.org/v1/species/match?name="+encodeURIComponent(nombreCientifico)+"&strict=true",{headers:{Accept:"application/json"}});
+    if(!r.ok)return "";
+    const match=await r.json();
+    if(match.matchType==="NONE" || !match.usageKey)return "";
+    return await buscarYAplicarFotoGBIF(match.usageKey,nombreCientifico);
+  }catch(error){console.info("No se pudo buscar taxón para la fotografía:",error);return "";}
+}
 let candidatosGBIF=[];
 
 function esGrupoDePecesGBIF(item){
@@ -289,12 +339,13 @@ async function aplicarResultadoGBIF(item){
       if(longitud>0 && $("tamanoCm") && !$("tamanoCm").value){$("tamanoCm").value=longitud;datosExtra.push("tamaño máximo");}
       if(longevidad>0 && $("longevidadAnios") && !$("longevidadAnios").value){$("longevidadAnios").value=longevidad;datosExtra.push("longevidad en cautiverio");}
     }
+    const fotoMsg=await buscarYAplicarFotoGBIF(item.key,cientifico);
     validarForm();
     if(box){
       box.className="auto-fill-status success";
       const detalleExtra=datosExtra.length?" También se recuperó "+datosExtra.join(" y ")+" de FishBase.":"";
       const estadoAgua=datosFishBase?(aguaDulce?"FishBase registra presencia en agua dulce.":"FishBase no confirma esta especie como pez de agua dulce; verifica antes de guardarla."):"No se pudo confirmar el hábitat en FishBase.";
-      box.innerHTML=`✓ Coincidencia encontrada en <strong>GBIF</strong>.<br><strong>${escapeHtml(cientifico)}</strong><br>Familia: ${escapeHtml(familia||"No disponible")}. ${escapeHtml(estadoAgua)}${escapeHtml(detalleExtra)}<br><small>Solo se completaron datos respaldados por las fuentes. Temperatura, pH, alimentación y compatibilidad quedan para revisión.</small>`;
+      box.innerHTML=`✓ Coincidencia encontrada en <strong>GBIF</strong>.<br><strong>${escapeHtml(cientifico)}</strong><br>Familia: ${escapeHtml(familia||"No disponible")}. ${escapeHtml(estadoAgua)}${escapeHtml(detalleExtra)}<br><small>Solo se completaron datos respaldados por las fuentes. Temperatura, pH, alimentación y compatibilidad quedan para revisión.</small><br><small>${escapeHtml(fotoMsg)}</small>`;
     }
   }catch(error){
     console.warn("Consulta GBIF:",error);
@@ -308,7 +359,13 @@ async function intentarCompletarFicha(){
   if(!nombre){if(box){box.className="auto-fill-status warning";box.textContent="Escribe primero el nombre común o científico del pez.";}return;}
   if($("categoria")?.value!=="peces"){if(box){box.className="auto-fill-status warning";box.textContent="La búsqueda automática está disponible para la categoría Peces.";}return;}
   const ficha=buscarFichaBase(nombre);
-  if(ficha){aplicarFichaBase(ficha);return;}
+  if(ficha){
+    aplicarFichaBase(ficha);
+    const fotoMsg=await buscarFotoPorNombreGBIF(ficha.nombreCientifico||nombre);
+    const boxBase=$("autoFillStatus");
+    if(boxBase && fotoMsg)boxBase.innerHTML+=`<br><small>${escapeHtml(fotoMsg)}</small>`;
+    return;
+  }
   const btn=$("autoFillBtn");
   if(btn){btn.disabled=true;btn.textContent="Buscando en GBIF…";}
   if(box){box.className="auto-fill-status hint";box.textContent="Buscando coincidencias taxonómicas en la base mundial GBIF…";}
